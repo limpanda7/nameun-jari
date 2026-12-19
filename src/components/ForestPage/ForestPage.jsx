@@ -485,10 +485,6 @@ const ForestPage = () => {
                   </tr>
                 </tbody>
               </table>
-              <p className="price-change-notice">
-                ※ 2026년 12월 1일 숙박분부터 비수기 일~목 요금이{' '}
-                {FOREST_PRICE.WEEKDAY_FROM_202612.toLocaleString()}원으로 인상됩니다.
-              </p>
             </div>
 
             {/* Additional Charges */}

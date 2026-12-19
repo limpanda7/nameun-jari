@@ -58,9 +58,7 @@ export const getForestDayPrice = (forestPrice, dateStr) => {
 
   const n = forestPrice.NORMAL;
   if (isHoliday(dateStr)) return n.HOLIDAY;
-  if (isWeekday(dateStr)) {
-    return dateStr >= '2026-12-01' ? forestPrice.WEEKDAY_FROM_202612 : n.WEEKDAY;
-  }
+  if (isWeekday(dateStr)) return n.WEEKDAY;
   if (isFriday(dateStr)) return n.FRIDAY;
   return n.WEEKEND;
 };

@@ -1,16 +1,14 @@
 export const FOREST_PRICE = {
   NORMAL: {
-    WEEKDAY: 140000,
+    WEEKDAY: 150000,
     FRIDAY: 190000,
     WEEKEND: 250000,
     HOLIDAY: 250000,
   },
-  /** 2026-12-01 숙박일부터 적용되는 비수기 평일 요금 */
-  WEEKDAY_FROM_202612: 150000,
   /** 7~8월 성수기(극성수기 구간 제외) */
   SUMMER: {
     WEEKDAY: 180000,
-    FRIDAY: 180000,
+    FRIDAY: 200000,
     SATURDAY: 250000,
     HOLIDAY: 250000,
   },

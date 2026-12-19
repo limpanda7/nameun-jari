@@ -9,8 +9,9 @@ if (!admin.apps.length) {
 
 const db = admin.firestore();
 
-let errorCount = {};
-let alertSent = {};
+const STATUS_COLLECTION = 'ical_sync_status';
+const FAILURE_THRESHOLD = 3;
+const NOTIFICATION_CLAIM_TTL_MS = 10 * 60 * 1000;
 
 /**
  * iCal 데이터를 Firestore에 저장
@@ -32,8 +33,7 @@ const updateIcal = async (url, target) => {
 
     if (!res || Object.keys(res).length === 0) {
       console.error(`iCal error: iCal response is empty for ${target}`);
-      await checkAndSendAlert(target, 'response empty');
-      return;
+      throw new Error('iCal response is empty');
     }
 
     const values = [];
@@ -114,13 +114,15 @@ const updateIcal = async (url, target) => {
     }
 
     // 에러 카운트 리셋
-    errorCount[target] = 0;
-    alertSent[target] = false;
+    const shouldSendRecovery = await recordIcalSuccess(target);
+    if (shouldSendRecovery) {
+      await sendRecoveryNotification(target);
+    }
 
   } catch (e) {
     console.error(`❌ updateIcal failed for ${target}: ${e.message}`);
     console.error(e);
-    await checkAndSendAlert(target, e.message);
+    await recordIcalFailure(target, e.message);
     throw e;
   }
 };
@@ -128,59 +130,117 @@ const updateIcal = async (url, target) => {
 /**
  * 텔레그램 알림 발송 (telegramWebhook과 동일한 방식)
  */
-const checkAndSendAlert = async (target, errorMessage = '') => {
-  // Firebase Secrets에서 가져온 값에 줄바꿈이 포함될 수 있으므로 trim() 처리
+const getChatId = (target) => {
+  if (target === 'forest') return process.env.TELEGRAM_CHAT_ID_FOREST?.trim();
+  if (target === 'blon') return process.env.TELEGRAM_CHAT_ID_BLON?.trim();
+  return process.env.TELEGRAM_CHAT_ID?.trim();
+};
+
+const sendTelegramMessage = async (target, text) => {
   const token = process.env.TELEGRAM_TOKEN?.trim();
-  if (!token) {
-    console.warn('TELEGRAM_TOKEN이 설정되지 않았습니다.');
-    return;
+  const chatId = getChatId(target);
+  if (!token || !chatId) {
+    throw new Error('Telegram configuration is missing for ' + target);
   }
 
-  if (!alertSent[target]) {
-    errorCount[target] = (errorCount[target] || 0) + 1;
+  const response = await fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text })
+  });
+  const result = await response.json();
+  if (!response.ok || !result.ok) {
+    throw new Error('Telegram sendMessage failed: ' + (result.description || response.statusText));
+  }
+};
 
-    if (errorCount[target] >= 3) {
-      // target에 따라 적절한 chatId 선택
-      let chatId;
-      if (target === 'forest') {
-        chatId = process.env.TELEGRAM_CHAT_ID_FOREST?.trim();
-      } else if (target === 'blon') {
-        chatId = process.env.TELEGRAM_CHAT_ID_BLON?.trim();
-      } else {
-        chatId = process.env.TELEGRAM_CHAT_ID?.trim();
-      }
+const recordIcalFailure = async (target, errorMessage) => {
+  const statusRef = db.collection(STATUS_COLLECTION).doc(target);
+  const now = Date.now();
+  const shouldSendAlert = await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(statusRef);
+    const previous = snapshot.exists ? snapshot.data() : {};
+    const consecutiveFailures = (previous.consecutiveFailures || 0) + 1;
+    const alertPending = Boolean(previous.failureAlertPending) || consecutiveFailures >= FAILURE_THRESHOLD;
+    const claimTime = previous.failureAlertClaimedAt?.toMillis?.() || 0;
+    const canClaim = alertPending && now - claimTime >= NOTIFICATION_CLAIM_TTL_MS;
 
-      if (chatId) {
-        const baseUrl = `https://api.telegram.org/bot${token}`;
-        const fullMessage = `⚠️ iCal 동기화 실패\n${target}: ${errorMessage}`;
+    transaction.set(statusRef, {
+      status: consecutiveFailures >= FAILURE_THRESHOLD ? 'down' : 'degraded',
+      consecutiveFailures,
+      lastAttemptAt: admin.firestore.FieldValue.serverTimestamp(),
+      lastError: errorMessage,
+      failureAlertPending: alertPending,
+      failureAlertClaimedAt: canClaim ? admin.firestore.Timestamp.fromMillis(now) : previous.failureAlertClaimedAt || null,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    return canClaim;
+  });
 
-        try {
-          const telegramResponse = await fetch(`${baseUrl}/sendMessage`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              chat_id: chatId,
-              text: fullMessage
-            })
-          });
+  if (!shouldSendAlert) return;
 
-          const telegramResult = await telegramResponse.json();
+  try {
+    await sendTelegramMessage(target, '⚠️ iCal 동기화 실패\n' + target + ': ' + errorMessage);
+    await statusRef.set({
+      failureAlertSent: true,
+      failureAlertPending: false,
+      failureAlertSentAt: admin.firestore.FieldValue.serverTimestamp(),
+      failureAlertClaimedAt: admin.firestore.FieldValue.delete()
+    }, { merge: true });
+    console.log('iCal failure alert sent for ' + target);
+  } catch (notificationError) {
+    await statusRef.set({
+      failureAlertClaimedAt: admin.firestore.Timestamp.fromMillis(0)
+    }, { merge: true });
+    console.error('Failed to send iCal failure alert for ' + target + ':', notificationError);
+  }
+};
 
-          if (telegramResult.ok) {
-            console.log('텔레그램 알림 발송 성공:', telegramResult);
-            alertSent[target] = true;
-          } else {
-            console.error('텔레그램 알림 발송 실패:', telegramResult);
-          }
-        } catch (err) {
-          console.error('텔레그램 알림 발송 중 오류:', err);
-        }
-      } else {
-        console.warn(`TELEGRAM_CHAT_ID가 설정되지 않았습니다. (target: ${target})`);
-      }
-    }
+const recordIcalSuccess = async (target) => {
+  const statusRef = db.collection(STATUS_COLLECTION).doc(target);
+  const now = Date.now();
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(statusRef);
+    const previous = snapshot.exists ? snapshot.data() : {};
+    const recoveredFromAlertedOutage = previous.status === 'down' && previous.failureAlertSent === true;
+    const recoveryAlertPending = Boolean(previous.recoveryAlertPending) || recoveredFromAlertedOutage;
+    const claimTime = previous.recoveryAlertClaimedAt?.toMillis?.() || 0;
+    const shouldSendRecovery = recoveryAlertPending && now - claimTime >= NOTIFICATION_CLAIM_TTL_MS;
+
+    transaction.set(statusRef, {
+      status: 'healthy',
+      consecutiveFailures: 0,
+      lastAttemptAt: admin.firestore.FieldValue.serverTimestamp(),
+      lastSuccessAt: admin.firestore.FieldValue.serverTimestamp(),
+      lastError: null,
+      failureAlertSent: false,
+      failureAlertPending: false,
+      failureAlertClaimedAt: admin.firestore.FieldValue.delete(),
+      recoveryAlertPending,
+      recoveryAlertClaimedAt: shouldSendRecovery
+        ? admin.firestore.Timestamp.fromMillis(now)
+        : previous.recoveryAlertClaimedAt || null,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    return shouldSendRecovery;
+  });
+};
+
+const sendRecoveryNotification = async (target) => {
+  const statusRef = db.collection(STATUS_COLLECTION).doc(target);
+  try {
+    await sendTelegramMessage(target, '✅ iCal 동기화 복구\n' + target + ' 캘린더 동기화가 정상적으로 완료되었습니다.');
+    await statusRef.set({
+      recoveryAlertPending: false,
+      recoveryAlertSentAt: admin.firestore.FieldValue.serverTimestamp(),
+      recoveryAlertClaimedAt: admin.firestore.FieldValue.delete()
+    }, { merge: true });
+    console.log('iCal recovery alert sent for ' + target);
+  } catch (notificationError) {
+    await statusRef.set({
+      recoveryAlertClaimedAt: admin.firestore.Timestamp.fromMillis(0)
+    }, { merge: true });
+    console.error('Failed to send iCal recovery alert for ' + target + ':', notificationError);
   }
 };
 
