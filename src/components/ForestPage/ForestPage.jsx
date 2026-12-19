@@ -457,7 +457,7 @@ const ForestPage = () => {
 
             {/* Main Pricing Table */}
             <div className="pricing-table-container">
-              <table className="pricing-table">
+              <table className="pricing-table forest-pricing-table">
                 <thead>
                   <tr>
                     <th>구분</th>

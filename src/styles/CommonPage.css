@@ -610,6 +610,8 @@
 }
 
 .pricing-table-date {
+  display: block;
+  white-space: nowrap;
   font-size: calc(1.1rem - 2px);
 }
 
@@ -1032,6 +1034,16 @@
     font-size: 1rem;
     word-wrap: break-word;
     overflow-wrap: break-word;
+  }
+
+  .pricing-table td:first-child {
+    padding-left: 0.25rem;
+    padding-right: 0.25rem;
+  }
+
+  .pricing-table-date {
+    font-size: 0.8rem;
+    letter-spacing: -0.02em;
   }
 
   .contact-info {
@@ -1489,4 +1501,18 @@
 .mukho-page .header-booking-button:hover {
   box-shadow: 0 6px 20px rgba(43, 93, 164, 0.4);
   background: linear-gradient(135deg, #1a4a7a 0%, #2B5DA4 100%);
+}
+
+/* 백년한옥별채 요금표: 좁은 폰에서 금액이 줄바꿈되지 않도록 */
+@media (max-width: 400px) {
+  .forest-pricing-table th,
+  .forest-pricing-table td {
+    padding: 0.5rem 0.2rem;
+    font-size: 0.9rem;
+    white-space: nowrap;
+  }
+
+  .forest-pricing-table th:last-child {
+    white-space: normal;
+  }
 }
