@@ -1,3 +1,10 @@
+// 백년한옥별채 입퇴실 시간: 2027-03-01 체크인부터 16시/12시로 변경
+const FOREST_NEW_TIME_FROM = '2027-03-01';
+const getForestCheckTime = (checkinDate) =>
+  String(checkinDate || '').slice(0, 10) >= FOREST_NEW_TIME_FROM
+    ? '-체크인: 16시 / 체크아웃: 12시\n'
+    : '-체크인: 15시 / 체크아웃: 11시\n';
+
 const forestMMS = (picked, person, baby, dog, barbecue, firePit, price, reservationNumber, paymentMethod) => {
   const depositInfo = paymentMethod === 'kakaopay' ? '' :
     `입금하실 금액은 ${price.toLocaleString()}원 입니다.\n` +
@@ -21,7 +28,7 @@ const forestMMS = (picked, person, baby, dog, barbecue, firePit, price, reservat
     '아래는 숙소 안내사항입니다.\n' +
     '꼼꼼하게 읽어주시길 부탁드립니다!\n' +
     '\n' +
-    '-체크인: 15시 / 체크아웃: 11시\n' +
+    getForestCheckTime(picked[0]) +
     '-와이파이(KT GiGA 5G_32AF) 암호 : fda90dx487\n' +
     '\n' +
     '-주소: 강원도 동해시 구미실길 96-1 \n' +
