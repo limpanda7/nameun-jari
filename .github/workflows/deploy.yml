@@ -1,0 +1,50 @@
+name: Deploy to Firebase
+
+# master에 push되면 자동 배포. Actions 탭에서 수동 실행도 가능.
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+# 배포가 겹치지 않도록 한 번에 하나만 실행 (진행 중인 배포는 취소하지 않음)
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+
+      - name: Install site dependencies
+        run: npm ci
+
+      - name: Install functions dependencies
+        run: npm ci
+        working-directory: functions
+
+      # 빌드가 실패하면 여기서 멈추고 배포하지 않음
+      - name: Build site
+        run: npm run build
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      # Functions 키(MMS, 카카오페이, 텔레그램)는 Secret Manager에서 주입되므로 .env 불필요
+      # Firestore 규칙/인덱스는 자주 바뀌지 않아 기본 배포에서 제외
+      - name: Deploy hosting and functions
+        run: npx --yes firebase-tools@15 deploy --only hosting,functions --project nameun-jari --non-interactive
